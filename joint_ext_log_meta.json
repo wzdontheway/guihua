@@ -1,0 +1,21 @@
+{
+  "episode_id": "episode_20260422_162143",
+  "task_id": "dual_arm_ext_script_v1",
+  "task_text": "Move both arms and the external axis through the scripted four-step sequence.",
+  "output_file": "/home/rx01268/jaka_ws/KARGO_Bimanual/joint_ext_log.csv",
+  "robot_ip": "10.5.5.100",
+  "local_ip": "10.5.5.10",
+  "sample_ms": 50,
+  "ext_id": 0,
+  "start_time": "2026-04-22 16:21:43.275",
+  "start_epoch_ms": 1776846103275,
+  "end_time": "2026-04-22 16:21:49.445",
+  "end_epoch_ms": 1776846109445,
+  "success": false,
+  "failure_reason": "ik_failed",
+  "step1_success": true,
+  "step2_success": false,
+  "step3a_success": false,
+  "step3b_success": false,
+  "step4_success": false
+}

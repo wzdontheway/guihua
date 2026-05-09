@@ -1,0 +1,22 @@
+{
+  "description": "Fill this with the final hand-eye calibration result exported by the engineer.",
+  "camera_name": "head_camera",
+  "calibration_type": "eye_to_hand",
+  "transform_direction": "T_base_cam",
+  "units": {
+    "translation": "mm",
+    "rotation": "quaternion_xyzw"
+  },
+  "translation_mm": [0.0, 0.0, 0.0],
+  "quaternion_xyzw": [0.0, 0.0, 0.0, 1.0],
+  "T_base_cam": [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0]
+  ],
+  "notes": [
+    "If the engineer exports T_cam_base instead, set transform_direction accordingly.",
+    "Keep only one authoritative direction in the final file."
+  ]
+}

@@ -1,0 +1,39 @@
+\relax 
+\@writefile{toc}{\contentsline {section}{\numberline {I}Introduction}{1}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {II}Related Work}{1}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {II-A}}IK-Based Industrial Robot Programming}{1}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {II-B}}Redundant Manipulator IK and Secondary Objectives}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {II-C}}Graph Search and Dynamic Programming for Trajectory Selection}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {III}Problem Formulation}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {IV}Method}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-A}}Multi-Seed SDK IK Candidate Generation}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-B}}Node Cost}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-C}}Edge Cost}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {IV-D}}Baselines}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {V}Experiments}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-A}}Implementation and Data Sources}{3}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {I}{\ignorespaces Candidate counts in the available offline CG-IKSO dataset. The values are from \texttt  {mock\_candidates.csv}; real dual-arm SDK candidate counts remain TODO.}}{3}{}\protected@file@percent }
+\newlabel{tab:candidate_counts}{{I}{3}}
+\@writefile{lot}{\contentsline {table}{\numberline {II}{\ignorespaces Real single-arm SDK multi-seed probing results from \texttt  {manual\_targets\_candidate\_analysis.csv}. These data validate multi-seed candidate diversity for individual targets, not full dual-arm sequence optimization.}}{3}{}\protected@file@percent }
+\newlabel{tab:real_multiseed}{{II}{3}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-B}}Evaluation Metrics}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {VI}Results and Discussion}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {VI-A}}Candidate Generation}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {VI-B}}Dynamic Programming versus Greedy Selection}{3}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {III}{\ignorespaces Offline candidate-graph sequence optimization results from \texttt  {metrics\_summary.csv}. These are mock candidate-graph results and should be replaced by real dual-arm SDK candidate results before final submission.}}{4}{}\protected@file@percent }
+\newlabel{tab:cg_ikso_metrics}{{III}{4}}
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Offline CG-IKSO metric comparison among fixed-seed, nearest, greedy, and proposed DP selection. The figure visualizes the mock candidate-graph results in Table\nobreakspace  {}III\hbox {}.}}{4}{}\protected@file@percent }
+\newlabel{fig:cg_metric}{{1}{4}}
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces Adjacent waypoint joint-jump curves for the offline CG-IKSO candidate graph. The proposed DP path avoids the large branch-transition jumps observed in the fixed-seed baseline on the mock dataset.}}{4}{}\protected@file@percent }
+\newlabel{fig:cg_jump}{{2}{4}}
+\@writefile{lof}{\contentsline {figure}{\numberline {3}{\ignorespaces Single-arm long-range Cartesian path case. Desired Cartesian waypoints and SDK-FK-verified positions are plotted for the $349.6$ mm motion to $(820,120,390)$ mm.}}{4}{}\protected@file@percent }
+\newlabel{fig:single_path}{{3}{4}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {VI-C}}Single-Arm Path and SDK Baseline Evidence}{4}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {VII}Real-Robot Validation}{4}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {IV}{\ignorespaces Single-arm path-generation and SDK waypoint IK baseline summary from \texttt  {path\_qp\_vs\_sdk\_summary.csv}. These results support the execution and logging pipeline but are not a full dual-arm CG-IKSO validation.}}{5}{}\protected@file@percent }
+\newlabel{tab:single_arm}{{IV}{5}}
+\@writefile{lof}{\contentsline {figure}{\numberline {4}{\ignorespaces Single-arm path metrics for the long-range case, including SDK-FK verification error, joint-limit margin, and adjacent joint step. The maximum FK verification error is below $0.5$ mm and the minimum margin is above $52.9^\circ $.}}{5}{}\protected@file@percent }
+\newlabel{fig:single_metrics}{{4}{5}}
+\@writefile{toc}{\contentsline {section}{\numberline {VIII}Limitations and Future Work}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {IX}Conclusion}{5}{}\protected@file@percent }
+\gdef \@abspage@last{5}

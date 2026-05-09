@@ -1,0 +1,33 @@
+{
+  "camera_name": "cam0",
+  "cam_model": "pinhole",
+  "calibration_type": "eye_in_hand",
+  "gripper_frame_name": "head_ud",
+  "transform_direction": "T_gripper_cam",
+  "intrinsics": {
+    "fx": 615.9064697637939,
+    "fy": 615.9121697856237,
+    "cx": 640.3117956999217,
+    "cy": 361.0630954417769
+  },
+  "distortion_model": "radtan",
+  "distortion_coefficients": {
+    "k1": -0.02255285650704665,
+    "k2": 0.016023369134709586,
+    "p1": 0.0003817395818025461,
+    "p2": 0.0006047641334832914
+  },
+  "translation_unit": "m",
+  "rotation_unit": "rotation_matrix",
+  "T_gripper_cam": [
+    [0.018655706905132838, 0.02880151466368841, 0.9994110547218059, 0.04897045050117821],
+    [0.006008811109360652, 0.9995637505437052, -0.028918066695139577, -0.05571317432012168],
+    [-0.9998079297532992, 0.006544760565095002, 0.018474504668311256, 0.024351137527293142],
+    [0.0, 0.0, 0.0, 1.0]
+  ],
+  "notes": [
+    "Engineer result supersedes the eyetohand folder name.",
+    "Because gripper_frame_name=head_ud, this should be interpreted as T_head_ud_cam.",
+    "When composing with JAKA robot Cartesian poses, convert hand-eye translation from meters to millimeters."
+  ]
+}

@@ -1,0 +1,14 @@
+build/
+install/
+log/
+results/
+figures/
+
+*.o
+*.so
+*.a
+*.out
+*.pyc
+__pycache__/
+
+.DS_Store

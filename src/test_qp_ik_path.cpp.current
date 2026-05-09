@@ -1,0 +1,322 @@
+/**
+ * @file test_qp_ik_path.cpp
+ * @brief 单臂路径IK测试：插值中间点，逐步求解
+ *
+ * 流程：
+ * 1. 获取当前关节角 q_start（真实API）
+ * 2. 输入目标末端位置 P_target
+ * 3. 插值生成 N 个中间点
+ * 4. 对每个中间点用位置迭代IK求 q
+ * 5. 记录每步的关节限位裕度、末端误差、关节速度
+ */
+
+#include <JAKAZuRobot.h>
+#include <Eigen/Dense>
+#include <iostream>
+#include <iomanip>
+#include <cmath>
+#include <chrono>
+#include <string>
+#include <vector>
+
+#define deg2rad(x) ((x) * M_PI / 180.0)
+#define rad2deg(x) ((x) * 180.0 / M_PI)
+
+using namespace std;
+
+// 关节限位（JAKA 7轴）
+const double Q_MIN[7] = {-2.88, -2.02, -2.53, -2.88, -2.53, -2.66, -2.53};
+const double Q_MAX[7] = { 2.88,  2.02,  2.53,  2.88,  2.53,  2.66,  2.53};
+const double DQ_MAX[7] = {2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0}; // rad/s
+
+// 雅可比矩阵计算（数值法）
+Eigen::Matrix3Xd compute_jacobian_numerical(JAKAZuRobot& robot, const double q[7]) {
+    const double eps = 0.001;
+    Eigen::Matrix3Xd J(3, 7);
+
+    JointValue qj;
+    for (int i = 0; i < 7; i++) qj.jVal[i] = q[i];
+
+    CartesianPose pose0;
+    robot.kine_forward(&qj, &pose0);
+    Eigen::Vector3d pos0(pose0.tran.x, pose0.tran.y, pose0.tran.z);
+
+    for (int i = 0; i < 7; i++) {
+        double q_plus[7];
+        for (int j = 0; j < 7; j++) q_plus[j] = q[j];
+        q_plus[i] += eps;
+
+        JointValue qj_plus;
+        for (int j = 0; j < 7; j++) qj_plus.jVal[j] = q_plus[j];
+
+        CartesianPose pose_plus;
+        robot.kine_forward(&qj_plus, &pose_plus);
+        Eigen::Vector3d pos_plus(pose_plus.tran.x, pose_plus.tran.y, pose_plus.tran.z);
+
+        J.col(i) = (pos_plus - pos0) / eps;
+    }
+
+    return J;
+}
+
+// 关节限位clamp
+void clamp_joint(double q[7]) {
+    for (int i = 0; i < 7; i++) {
+        if (q[i] < Q_MIN[i]) q[i] = Q_MIN[i];
+        if (q[i] > Q_MAX[i]) q[i] = Q_MAX[i];
+    }
+}
+
+// 计算最小关节限位裕度
+double compute_min_joint_margin(const double q[7]) {
+    double min_margin = 1e10;
+    for (int i = 0; i < 7; i++) {
+        double margin = min(q[i] - Q_MIN[i], Q_MAX[i] - q[i]);
+        min_margin = min(min_margin, margin);
+    }
+    return min_margin;
+}
+
+// 位置迭代IK（单个目标点）
+bool solve_position_ik(
+    JAKAZuRobot& robot,
+    double target_x, double target_y, double target_z,
+    double q_init[7],
+    double q_result[7],
+    double& final_error_mm) {
+
+    const double tolerance_mm = 0.5;
+    const int max_iter = 100;
+    const double alpha = 0.3;
+
+    double q[7];
+    for (int i = 0; i < 7; i++) q[i] = q_init[i];
+
+    Eigen::Vector3d target(target_x, target_y, target_z);
+
+    for (int iter = 0; iter < max_iter; iter++) {
+        JointValue qj;
+        for (int i = 0; i < 7; i++) qj.jVal[i] = q[i];
+
+        CartesianPose pose;
+        robot.kine_forward(&qj, &pose);
+        Eigen::Vector3d current(pose.tran.x, pose.tran.y, pose.tran.z);
+
+        Eigen::Vector3d error = target - current;
+        double error_mm = error.norm();
+
+        if (error_mm < tolerance_mm) {
+            final_error_mm = error_mm;
+            for (int i = 0; i < 7; i++) q_result[i] = q[i];
+            return true;
+        }
+
+        Eigen::Matrix3Xd J = compute_jacobian_numerical(robot, q);
+        Eigen::Matrix3Xd JJT = J * J.transpose();
+        Eigen::Matrix3Xd JJT_inv = JJT.inverse();
+        Eigen::MatrixXd J_pinv = J.transpose() * JJT_inv;
+
+        Eigen::VectorXd dq = J_pinv * error;
+
+        for (int i = 0; i < 7; i++) {
+            q[i] += dq(i) * alpha;
+        }
+
+        clamp_joint(q);
+    }
+
+    final_error_mm = 999.0;
+    for (int i = 0; i < 7; i++) q_result[i] = q[i];
+    return false;
+}
+
+// 检查关节速度是否超限
+bool check_joint_velocity(const double q_curr[7], const double q_prev[7], double dt) {
+    for (int i = 0; i < 7; i++) {
+        double dq = fabs(q_curr[i] - q_prev[i]) / dt;
+        if (dq > DQ_MAX[i]) {
+            cout << "  [警告] 关节" << i << "速度超限: " << rad2deg(dq) << " deg/s > " << rad2deg(DQ_MAX[i]) << endl;
+            return false;
+        }
+    }
+    return true;
+}
+
+// 主程序：路径IK测试
+int main(int argc, char* argv[]) {
+    cout << "========================================" << endl;
+    cout << "单臂路径IK测试（插值中间点）" << endl;
+    cout << "========================================" << endl;
+
+    JAKAZuRobot robot;
+
+    string robot_ip = "10.5.5.100";
+    if (argc > 1) robot_ip = argv[1];
+
+    cout << "连接机器人 " << robot_ip << " ..." << endl;
+    int ret = robot.login_in(robot_ip.c_str());
+    if (ret != ERR_SUCC) {
+        cout << "连接失败: " << ret << endl;
+        return 1;
+    }
+    cout << "连接成功" << endl;
+
+    // ========== 获取当前真实关节角 ==========
+    double q_start[7];
+    cout << "\n[1] 获取当前关节角..." << endl;
+
+    // 方法：从EDG接口获取真实关节角
+    JointValue jv_curr;
+    CartesianPose pose_curr;
+    CartesianPose torque_curr;
+    JointValue joint_torque_curr;
+    robot.edg_get_stat(0, &jv_curr, &pose_curr, &torque_curr, &joint_torque_curr);
+
+    // 检查数据是否有效（如果接近0说明没获取到，用手动输入）
+    bool data_valid = true;
+    for (int i = 0; i < 7; i++) {
+        if (fabs(jv_curr.jVal[i]) < 1e-10) {
+            data_valid = false;
+            break;
+        }
+    }
+
+    if (data_valid) {
+        for (int i = 0; i < 7; i++) {
+            q_start[i] = jv_curr.jVal[i];
+        }
+        cout << "从EDG获取到关节角(deg): ";
+    } else {
+        cout << "EDG数据无效，请手动输入当前关节角(7个值，单位deg，空格分隔):" << endl;
+        for (int i = 0; i < 7; i++) {
+            double deg;
+            cin >> deg;
+            q_start[i] = deg2rad(deg);
+        }
+        cout << "手动输入关节角(deg): ";
+    }
+
+    for (int i = 0; i < 7; i++) {
+        cout << rad2deg(q_start[i]) << " ";
+    }
+    cout << endl;
+
+    // 验证当前末端位置
+    JointValue jv_start;
+    for (int i = 0; i < 7; i++) jv_start.jVal[i] = q_start[i];
+    CartesianPose pose_start;
+    robot.kine_forward(&jv_start, &pose_start);
+    cout << "当前末端位置: (" << pose_start.tran.x << ", " << pose_start.tran.y << ", " << pose_start.tran.z << ")" << endl;
+
+    // ========== 输入目标位置 ==========
+    double target_x, target_y, target_z;
+    cout << "\n[2] 输入目标位置(x y z，单位mm):" << endl;
+    cin >> target_x >> target_y >> target_z;
+
+    // ========== 输入插值点数 ==========
+    int N;
+    cout << "\n[3] 输入插值点数N (建议50-200):" << endl;
+    cin >> N;
+
+    cout << "\n========== 开始路径IK ==========" << endl;
+    cout << "目标位置: (" << target_x << ", " << target_y << ", " << target_z << ")" << endl;
+    cout << "插值点数: " << N << endl;
+
+    // ========== 插值生成中间点 ==========
+    vector<Eigen::Vector3d> waypoints;
+    Eigen::Vector3d p_start(pose_start.tran.x, pose_start.tran.y, pose_start.tran.z);
+    Eigen::Vector3d p_target(target_x, target_y, target_z);
+
+    for (int i = 1; i <= N; i++) {
+        double s = (double)i / N;  // 0到1
+        // 线性插值
+        Eigen::Vector3d p = p_start + s * (p_target - p_start);
+        waypoints.push_back(p);
+    }
+
+    // ========== 逐点求解 ==========
+    double q_prev[7];
+    for (int i = 0; i < 7; i++) q_prev[i] = q_start[i];
+
+    double q_result[7];
+    for (int i = 0; i < 7; i++) q_result[i] = q_start[i];
+
+    vector<double> margins;
+    vector<double> errors;
+
+    bool all_success = true;
+    int failed_step = -1;
+
+    cout << "\n[4] 逐点求解..." << endl;
+
+    for (int i = 0; i < N; i++) {
+        double wp_x = waypoints[i](0);
+        double wp_y = waypoints[i](1);
+        double wp_z = waypoints[i](2);
+
+        double final_error;
+        bool success = solve_position_ik(robot, wp_x, wp_y, wp_z, q_result, q_result, final_error);
+
+        if (!success) {
+            cout << "  [步骤" << i+1 << "/" << N << "] 失败 at (" << wp_x << ", " << wp_y << ", " << wp_z << ")" << endl;
+            all_success = false;
+            failed_step = i + 1;
+            break;
+        }
+
+        // 检查关节速度
+        double dt = 0.1;  // 假设每步0.1秒
+        bool vel_ok = check_joint_velocity(q_result, q_prev, dt);
+        if (!vel_ok) {
+            cout << "  [步骤" << i+1 << "/" << N << "] 速度超限" << endl;
+        }
+
+        // 记录数据
+        double margin = compute_min_joint_margin(q_result);
+        margins.push_back(rad2deg(margin));
+        errors.push_back(final_error);
+
+        for (int j = 0; j < 7; j++) q_prev[j] = q_result[j];
+
+        if ((i+1) % 20 == 0 || i == N-1) {
+            cout << "  步骤 " << i+1 << "/" << N << ": 误差=" << final_error << "mm, 裕度=" << rad2deg(margin) << "deg" << endl;
+        }
+    }
+
+    // ========== 结果统计 ==========
+    cout << "\n========== 结果统计 ==========" << endl;
+    if (all_success) {
+        cout << "全部 " << N << " 步成功" << endl;
+
+        // 统计裕度
+        double min_margin = *min_element(margins.begin(), margins.end());
+        double avg_margin = 0;
+        for (auto m : margins) avg_margin += m;
+        avg_margin /= margins.size();
+
+        cout << "最小关节限位裕度: " << min_margin << " deg" << endl;
+        cout << "平均关节限位裕度: " << avg_margin << " deg" << endl;
+        cout << "最大末端误差: " << *max_element(errors.begin(), errors.end()) << " mm" << endl;
+
+        // 最终关节角
+        cout << "最终关节角(deg): ";
+        for (int i = 0; i < 7; i++) {
+            cout << rad2deg(q_result[i]) << " ";
+        }
+        cout << endl;
+
+        // 最终末端位置
+        JointValue jv_final;
+        for (int i = 0; i < 7; i++) jv_final.jVal[i] = q_result[i];
+        CartesianPose pose_final;
+        robot.kine_forward(&jv_final, &pose_final);
+        cout << "最终末端位置: (" << pose_final.tran.x << ", " << pose_final.tran.y << ", " << pose_final.tran.z << ")" << endl;
+    } else {
+        cout << "在步骤 " << failed_step << " 失败" << endl;
+    }
+
+    robot.login_out();
+    cout << "\n测试完成" << endl;
+
+    return 0;
+}
