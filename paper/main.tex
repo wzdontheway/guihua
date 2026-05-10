@@ -1,0 +1,299 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{url}
+
+\graphicspath{
+  {../figures/}
+  {../figures/cg_ikso_offline_mock/}
+  {../figures/single_arm_long_range/photo_far2_820_120_390/}
+}
+
+\title{Candidate-Graph-Based IK Sequence Optimization for Coordinated Dual-Arm Manipulation under Black-Box Industrial SDK Constraints}
+
+\author{
+\IEEEauthorblockN{Author Name(s) TODO}
+\IEEEauthorblockA{Affiliation TODO\\
+Email TODO}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Industrial dual-arm robots are commonly programmed through vendor software development kits (SDKs), where inverse kinematics (IK) is exposed as a black-box function. Given a synchronized sequence of left- and right-arm 6D end-effector pose waypoints, calling the SDK IK independently at each waypoint may produce discontinuous IK branches, large joint jumps, small joint-limit margins, and unbalanced motion between the two arms. This paper presents CG-IKSO, a candidate-graph-based inverse kinematics sequence optimization method for coordinated dual-arm manipulation under black-box industrial SDK constraints. The method repeatedly calls the SDK IK with multiple seeds, verifies each returned solution by SDK forward kinematics, removes duplicated solutions in joint space, forms dual-arm candidate nodes by pairing left- and right-arm candidates at each waypoint, and searches the layered candidate graph with dynamic programming. The objective combines joint-motion continuity, joint-limit margin, pose verification error, and dual-arm synchronization. The current implementation is SDK-external and does not require access to analytic IK equations or the internal solver state. Offline candidate-graph experiments show that global dynamic programming can reduce total joint motion, maximum joint jump, and synchronization error compared with fixed-seed, nearest-candidate, and greedy baselines on the available dual-arm candidate dataset. Additional SDK probing results confirm that multi-seed calls can produce multiple valid IK branches for several real single-arm targets, while real dual-arm multi-waypoint candidate collection remains an explicit experimental TODO before final submission.
+\end{abstract}
+
+\begin{IEEEkeywords}
+dual-arm manipulation, industrial robot, inverse kinematics, black-box SDK, dynamic programming, trajectory continuity
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Dual-arm industrial robots are increasingly used for cooperative handling, assembly, and logistics operations where two manipulators must move in a synchronized manner. In many industrial deployments, however, low-level kinematic functions are accessed through a commercial SDK rather than an open analytic model. This practical constraint is important: the SDK may provide forward and inverse kinematics calls, but the IK solver itself is a black box. Users can provide a target pose and a seed joint configuration, but cannot directly control branch selection, internal regularization, null-space behavior, or singularity handling.
+
+This paper focuses on a narrow but common problem that arises in such systems. Given a synchronized sequence of left- and right-arm 6D target poses
+\begin{equation}
+\{T_L^i,T_R^i\}_{i=1}^{N},
+\end{equation}
+the industrial SDK IK can be called independently at each waypoint. Even if every waypoint is individually solvable, the resulting joint sequence may be unsuitable for execution. IK branches can switch between adjacent waypoints, causing large joint jumps. Some returned solutions may pass pose accuracy checks but lie close to joint limits. In dual-arm tasks, one arm may move significantly while the other remains nearly static, creating poor synchronization and potentially undesirable object motion.
+
+We do not address general global motion planning, collision checking, dynamic obstacle avoidance, model predictive control, or dynamics-level control. Instead, we study an SDK-external IK sequence selection problem: from multiple black-box IK candidates at each waypoint, choose a continuous, safer, and more synchronized sequence of joint configurations. This positioning is intentionally engineering-driven. CG-IKSO is not a universal optimal motion planner; it is a trajectory generation and IK branch selection layer that can be placed outside a commercial SDK.
+
+The contributions are:
+\begin{itemize}
+  \item We build a multi-seed candidate generation, SDK forward-kinematics verification, and joint-space deduplication pipeline for black-box industrial IK.
+  \item We formulate IK branch selection for synchronized dual-arm 6D pose waypoints as a global sequence optimization problem on a layered dual-arm candidate graph.
+  \item We implement fixed-seed, nearest, greedy, and dynamic-programming selection baselines, and evaluate continuity, joint-limit margin, pose verification error, synchronization, and planning time using the available project results.
+\end{itemize}
+
+\section{Related Work}
+
+\subsection{IK-Based Industrial Robot Programming}
+Industrial robot applications often rely on vendor-provided IK and motion commands because analytic solver details, controller internals, and exact calibration parameters may not be exposed. This creates a gap between classical robotics formulations and deployable engineering systems. CG-IKSO is motivated by this gap: it treats the SDK IK as a black box and only assumes repeated IK calls, SDK forward kinematics, joint-limit information, and joint-space trajectory execution. \textbf{[Citation TODO: industrial robot SDK programming and IK branch selection.]}
+
+\subsection{Redundant Manipulator IK and Secondary Objectives}
+Redundant manipulators allow multiple joint configurations to realize the same end-effector pose. Classical methods exploit redundancy for joint-limit avoidance, singularity avoidance, manipulability improvement, and smoothness. The current project contains preliminary single-arm safety metrics, including joint-limit margin and, in the earlier safety-IK scripts, sigma-min/manipulability estimates. However, the implemented CG-IKSO optimizer in \texttt{scripts/cg\_ikso\_optimize.py} uses joint-limit, pose-error, joint-jump, and synchronization terms; sigma-min and manipulability are not part of the current CG-IKSO core objective. \textbf{[Citation TODO: redundancy resolution, manipulability, and joint-limit avoidance.]}
+
+\subsection{Graph Search and Dynamic Programming for Trajectory Selection}
+Layered graph search is a natural representation when each waypoint has a finite set of candidate states and edges encode transition costs. Dynamic programming finds a globally optimal path when the objective decomposes into unary node costs and pairwise transition costs between adjacent layers. CG-IKSO applies this structure to dual-arm IK candidate selection, where each node is a 14-DOF left-right joint pair rather than a single-arm state. \textbf{[Citation TODO: dynamic programming / graph-based trajectory optimization.]}
+
+\section{Problem Formulation}
+
+Let $T_L^i,T_R^i\in SE(3)$ denote the target 6D poses of the left and right end effectors at waypoint $i$, where $i=1,\ldots,N$. For each arm, the black-box SDK IK is queried with multiple seed configurations. This produces candidate joint solutions
+\begin{equation}
+q_L^{i,k}, \quad q_R^{i,k},
+\end{equation}
+where $k$ indexes the candidate returned by a particular seed.
+
+Each IK output is verified by SDK forward kinematics. Let $\hat{T}_a(q_a^{i,k})$ be the FK result for arm $a\in\{L,R\}$. The position and rotation verification errors are
+\begin{align}
+e_{p,a}^{i,k} &= \left\|\mathrm{trans}(\hat{T}_a(q_a^{i,k}))-\mathrm{trans}(T_a^i)\right\|_2,\\
+e_{r,a}^{i,k} &= \left\|\mathrm{rpy}(\hat{T}_a(q_a^{i,k}))-\mathrm{rpy}(T_a^i)\right\|_2,
+\end{align}
+with angle wrapping applied in the SDK collection tool. Candidates whose position or rotation errors exceed thresholds are discarded. In the current C++ collector, these thresholds are $2.0$ mm and $2^\circ$.
+
+After invalid candidates are removed, candidates that are close in joint space are deduplicated. The implemented collector uses the maximum absolute joint difference and marks a new candidate as non-unique if it is within $0.1^\circ$ of an earlier valid solution.
+
+For each waypoint, left and right unique candidates are paired to form dual-arm candidate nodes:
+\begin{equation}
+x_i^m = [q_L^{i,a}, q_R^{i,b}] \in \mathbb{R}^{14}.
+\end{equation}
+The candidate graph is a layered directed acyclic graph. Layer $i$ corresponds to waypoint $i$, nodes in the layer are dual-arm candidates, and edges connect every node in layer $i-1$ to every node in layer $i$.
+
+The optimization objective is to find a sequence
+\begin{equation}
+X^\star = \{x_1^\star,x_2^\star,\ldots,x_N^\star\}
+\end{equation}
+that minimizes the sum of unary node costs and adjacent transition costs:
+\begin{equation}
+D[i,m] = C_{\mathrm{node}}(x_i^m) + \min_j \left(D[i-1,j] + C_{\mathrm{edge}}(x_{i-1}^j,x_i^m)\right).
+\end{equation}
+
+\section{Method}
+
+\subsection{Multi-Seed SDK IK Candidate Generation}
+
+The implemented candidate collector, \texttt{collect\_dual\_ik\_candidates.cpp}, reads a CSV file of synchronized 6D left- and right-arm waypoints. For each waypoint and each arm, it creates a seed set containing a safe seed, the joint-space midpoint, and several perturbed safe seeds. The SDK function \texttt{kine\_inverse} is called once per seed, followed by \texttt{kine\_forward} for verification.
+
+The collector writes two files: a full candidate CSV and a summary CSV. The full CSV records the waypoint index, arm, seed name, IK/FK return codes, validity, uniqueness, FK position error, FK rotation error, minimum joint-limit margin, seed-to-solution joint displacement, seed joint values, and returned joint values. The summary CSV records, for each waypoint, the number of valid and unique candidates for each arm and the number of dual-arm pair candidates.
+
+\subsection{Node Cost}
+
+The current optimizer defines a node cost from joint-limit margin and FK pose verification error:
+\begin{equation}
+C_{\mathrm{node}}(x_i^m) =
+w_{\mathrm{lim}}\left(\frac{1}{\mu_L}+\frac{1}{\mu_R}\right)
+w_{\mathrm{pose}} E_{\mathrm{pose}},
+\end{equation}
+where $\mu_L$ and $\mu_R$ are the minimum joint-limit margins of the two arm candidates in degrees. The pose term is implemented as
+\begin{equation}
+E_{\mathrm{pose}} =
+e_{p,L}+e_{p,R}+20(e_{r,L}+e_{r,R}),
+\end{equation}
+where position error is in millimeters and rotation error is in radians. Although pose error appears in the node cost, the primary role of FK pose error is hard filtering before graph construction.
+
+\subsection{Edge Cost}
+
+The transition cost between adjacent dual-arm nodes is
+\begin{equation}
+C_{\mathrm{edge}}(x_{i-1},x_i)=
+w_{\mathrm{jump}}\|\Delta q\|_1
+w_{\mathrm{sync}}E_{\mathrm{sync}},
+\end{equation}
+where $\Delta q=x_i-x_{i-1}$ is the 14-DOF joint difference. The synchronization error is the absolute difference between the mean absolute left-arm motion and the mean absolute right-arm motion:
+\begin{equation}
+E_{\mathrm{sync}} =
+\left|
+\frac{1}{7}\|q_L^i-q_L^{i-1}\|_1
+-
+\frac{1}{7}\|q_R^i-q_R^{i-1}\|_1
+\right|.
+\end{equation}
+
+The implemented default weights are
+\begin{equation}
+w_{\mathrm{lim}}=40,\quad
+w_{\mathrm{pose}}=1,\quad
+w_{\mathrm{jump}}=1,\quad
+w_{\mathrm{sync}}=5.
+\end{equation}
+
+\subsection{Baselines}
+
+Four methods are implemented in the optimizer:
+\begin{itemize}
+  \item \textbf{Fixed seed IK}: chooses candidates whose left and right seed names match a preferred fixed seed when available; otherwise falls back to a continuity-based choice.
+  \item \textbf{Nearest IK}: chooses the first node by unary cost, then chooses the closest candidate to the previous selected node in joint space.
+  \item \textbf{Greedy cost IK}: chooses each next node by the current local node-plus-edge cost without considering future waypoints.
+  \item \textbf{Proposed DP / CG-IKSO}: computes the globally minimum-cost path through the full layered candidate graph.
+\end{itemize}
+
+\section{Experiments}
+
+\subsection{Implementation and Data Sources}
+
+The CG-IKSO optimizer is implemented in Python in \texttt{KARGO\_Bimanual/scripts/cg\_ikso\_optimize.py}. SDK candidate collection is implemented in C++ in \texttt{KARGO\_Bimanual/src/collect\_dual\_ik\_candidates.cpp}. The available dual-arm candidate-graph result is an offline mock dataset under \texttt{KARGO\_Bimanual/results/cg\_ikso\_offline\_mock}. It is useful for validating the graph construction, baseline comparison, and dynamic-programming code path, but it must not be described as real robot data.
+
+The project also contains real SDK probing data under \texttt{kargo\_safety\_ik/results}. These data show that multi-seed calls can produce multiple unique IK solutions for several real single-arm target poses. They are not a complete dual-arm waypoint-sequence benchmark.
+
+Finally, the project contains single-arm real-robot path execution results under \texttt{KARGO\_Bimanual/results} and \texttt{KARGO\_Bimanual/figures}. These results validate the path-generation, SDK FK verification, logging, and low-speed execution pipeline, but they are not a full dual-arm CG-IKSO validation.
+
+\subsection{Evaluation Metrics}
+
+We report success, number of selected nodes, total joint motion, maximum adjacent waypoint joint jump, minimum joint-limit margin, mean and maximum FK position error, mean and maximum FK rotation error, mean and maximum synchronization error, objective cost, and planning time. For candidate generation, we report the number of seeds, unique valid IK solutions, and dual-arm pair candidates per waypoint.
+
+\section{Results and Discussion}
+
+\subsection{Candidate Generation}
+
+Table~\ref{tab:candidate_counts} summarizes the current dual-arm candidate counts for the available offline candidate-graph dataset. Each waypoint contains four left-arm and four right-arm valid unique candidates, producing 16 dual-arm pair nodes. Because this dataset was generated by the mock candidate script, it validates the optimizer interface and graph behavior but does not prove that the real SDK will provide the same candidate richness on all real dual-arm waypoint sequences.
+
+\begin{table}[t]
+\centering
+\caption{Candidate counts in the available offline CG-IKSO dataset. The values are from \texttt{mock\_candidates.csv}; real dual-arm SDK candidate counts remain TODO.}
+\label{tab:candidate_counts}
+\begin{tabular}{cccccc}
+\toprule
+Waypoint & L seeds & L unique & R seeds & R unique & Pairs\\
+\midrule
+0--11 & 4 & 4 & 4 & 4 & 16\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Real single-arm SDK probing results provide additional evidence that multi-seed IK can expose multiple distinct branches. With a $0.1^\circ$ joint-space uniqueness threshold, the available real target data contain 19/19, 17/19, 14/19, and 16/19 unique valid solutions for targets T03--T06, respectively, while target T07 has only one valid solution among 19 seeds. This supports the motivation for multi-seed candidate generation, but also shows that candidate richness is target-dependent.
+
+\begin{table}[t]
+\centering
+\caption{Real single-arm SDK multi-seed probing results from \texttt{manual\_targets\_candidate\_analysis.csv}. These data validate multi-seed candidate diversity for individual targets, not full dual-arm sequence optimization.}
+\label{tab:real_multiseed}
+\begin{tabular}{ccccc}
+\toprule
+Target & Arm & Seeds & Success & Unique valid\\
+\midrule
+T03 & left  & 19 & 19 & 19\\
+T04 & right & 19 & 19 & 17\\
+T05 & left  & 19 & 19 & 14\\
+T06 & right & 19 & 19 & 16\\
+T07 & right & 19 & 1  & 1\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Dynamic Programming versus Greedy Selection}
+
+Table~\ref{tab:cg_ikso_metrics} reports the current CG-IKSO offline candidate-graph comparison. On this dataset, the proposed DP method reduces total joint motion from $277.33^\circ$ for greedy to $209.59^\circ$, reduces the maximum joint jump from $8.64^\circ$ to $2.82^\circ$, increases the minimum joint-limit margin from $4.00^\circ$ to $46.00^\circ$, and reduces mean synchronization error to zero. The DP objective is also lower than all baselines. The planning time remains small for this 12-waypoint, 16-node-per-layer dataset.
+
+\begin{table*}[t]
+\centering
+\caption{Offline candidate-graph sequence optimization results from \texttt{metrics\_summary.csv}. These are mock candidate-graph results and should be replaced by real dual-arm SDK candidate results before final submission.}
+\label{tab:cg_ikso_metrics}
+\begin{tabular}{lcccccc}
+\toprule
+Method & Nodes & Total motion ($^\circ$) & Max jump ($^\circ$) & Min margin ($^\circ$) & Mean sync ($^\circ$) & Time (ms)\\
+\midrule
+Fixed seed & 12 & 297.378 & 25.636 & 30.000 & 0.169 & 0.009\\
+Nearest & 12 & 277.334 & 8.636 & 4.000 & 0.393 & 0.187\\
+Greedy & 12 & 277.334 & 8.636 & 4.000 & 0.393 & 0.578\\
+Proposed DP & 12 & 209.593 & 2.817 & 46.000 & 0.000 & 7.324\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+The comparison supports the expected advantage of global sequence optimization when future waypoints matter. However, because the current dual-arm candidate-graph result is generated from mock candidates, the final paper must repeat this comparison on real SDK-collected dual-arm waypoint sequences before making a strong empirical claim.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{cg_ikso_metric_comparison.png}
+\caption{Offline CG-IKSO metric comparison among fixed-seed, nearest, greedy, and proposed DP selection. The figure visualizes the mock candidate-graph results in Table~\ref{tab:cg_ikso_metrics}.}
+\label{fig:cg_metric}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{cg_ikso_joint_jump_curves.png}
+\caption{Adjacent waypoint joint-jump curves for the offline CG-IKSO candidate graph. The proposed DP path avoids the large branch-transition jumps observed in the fixed-seed baseline on the mock dataset.}
+\label{fig:cg_jump}
+\end{figure}
+
+\subsection{Single-Arm Path and SDK Baseline Evidence}
+
+Although not the main CG-IKSO experiment, the project includes single-arm long-range Cartesian path results that validate the SDK FK verification and low-speed execution workflow. The main case moves from approximately $(650.256,-179.687,450.003)$ mm to $(820,120,390)$ mm over a $349.6$ mm path with 220 waypoints. The path solution achieves a maximum SDK-FK verification error of $0.4983$ mm, a minimum joint-limit margin of $52.9285^\circ$, and a maximum adjacent waypoint joint step of $0.2431^\circ$. Low-speed real-robot replay at $1.5^\circ$/s and $3^\circ$/s$^2$ reached the terminal CSV waypoint with $0.0022^\circ$ maximum joint feedback difference.
+
+\begin{table*}[t]
+\centering
+\caption{Single-arm path-generation and SDK waypoint IK baseline summary from \texttt{path\_qp\_vs\_sdk\_summary.csv}. These results support the execution and logging pipeline but are not a full dual-arm CG-IKSO validation.}
+\label{tab:single_arm}
+\begin{tabular}{lccccc}
+\toprule
+Case & Length (mm) & Waypoints & Path max err (mm) & Path min margin ($^\circ$) & SDK success\\
+\midrule
+exp00\_800\_0\_400 & 35.6 & 150 & 0.4987 & 50.1123 & 150/150\\
+exp01\_780\_-80\_420 & 84.6 & 120 & 0.4941 & 57.3965 & 120/120\\
+exp02\_760\_70\_410 & 151.4 & 120 & 0.4999 & 57.3965 & 120/120\\
+exp03\_700\_0\_430 & 94.1 & 120 & 0.4987 & 76.1662 & 120/120\\
+exp04\_return\_800\_0\_400 & 104.1 & 120 & 0.4994 & 65.9894 & 120/120\\
+photo\_far\_650\_-180\_450 & 277.2 & 180 & 0.4996 & 52.9281 & 180/180\\
+photo\_far2\_820\_120\_390 & 349.6 & 220 & 0.4983 & 52.9285 & 220/220\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{photo_far2_820_120_390_3d_path.png}
+\caption{Single-arm long-range Cartesian path case. Desired Cartesian waypoints and SDK-FK-verified positions are plotted for the $349.6$ mm motion to $(820,120,390)$ mm.}
+\label{fig:single_path}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{photo_far2_820_120_390_metrics.png}
+\caption{Single-arm path metrics for the long-range case, including SDK-FK verification error, joint-limit margin, and adjacent joint step. The maximum FK verification error is below $0.5$ mm and the minimum margin is above $52.9^\circ$.}
+\label{fig:single_metrics}
+\end{figure}
+
+\section{Real-Robot Validation}
+
+The current real-robot evidence validates only part of the intended submission story. The project has low-speed execution results for single-arm waypoint trajectories and point-to-point SDK dual-arm motions. The single-arm long-range case confirms that a planned CSV joint sequence can be replayed accurately by the robot controller, with terminal joint feedback within $0.0022^\circ$ of the final CSV waypoint. The baseline notes also show that fixed target dual-arm poses can be solved by the SDK IK and accepted by motion commands.
+
+However, a complete real-robot validation of CG-IKSO still requires collecting real dual-arm multi-seed IK candidates for a synchronized 6D waypoint sequence, running fixed-seed, nearest, greedy, and DP selection on that candidate graph, and executing the selected dual-arm sequence at low speed. This is a required TODO before final ICIRA submission.
+
+\section{Limitations and Future Work}
+
+The current work has several limitations. First, the strongest DP-versus-greedy evidence is from an offline mock candidate graph, not a real SDK-collected dual-arm waypoint sequence. Second, the available real multi-seed diversity evidence is single-arm and target-level rather than dual-arm and trajectory-level. Third, collision checking, dynamic obstacle avoidance, and force/dynamics control are outside the scope of the current method. Fourth, sigma-min and manipulability are present in earlier single-arm safety analysis scripts, but they are not implemented in the current CG-IKSO core optimizer; they should be treated as extensible future costs unless added to the optimizer and evaluated consistently.
+
+Future work will collect real dual-arm candidate graphs from synchronized 6D pose waypoints, evaluate whether the industrial SDK provides sufficient unique IK diversity across all waypoints, add optional manipulability-aware and collision-aware costs, and validate the selected sequences through low-speed dual-arm execution.
+
+\section{Conclusion}
+
+This paper presented CG-IKSO, a candidate-graph-based IK sequence optimization method for coordinated dual-arm manipulation under black-box industrial SDK constraints. The method generates multi-seed SDK IK candidates, verifies them with SDK forward kinematics, removes duplicates, combines left and right candidates into dual-arm nodes, and applies dynamic programming to select a globally consistent joint sequence. The implemented objective addresses joint continuity, joint-limit margin, pose verification error, and dual-arm synchronization without requiring access to SDK internals. Current offline candidate-graph results show clear improvements over fixed-seed, nearest, and greedy baselines on the available mock dataset, while real single-arm SDK probing confirms that multi-seed IK can expose multiple distinct solutions for several targets. The next critical step is real dual-arm candidate collection and low-speed execution validation, which is necessary before making final submission-level claims.
+
+% \bibliographystyle{IEEEtran}
+% \bibliography{refs}
+
+\end{document}
